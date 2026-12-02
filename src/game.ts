@@ -2,14 +2,122 @@
 // newspaper. Drag the scissors through it; whatever a cut separates from the largest piece falls to the scrap
 // pile. Press Unfold: three flips, and every cut is there eight times. The flower goes on the window, in the
 // pane under Grandma's.
-import { BOWL, DESIGN_H, DESIGN_W, FLOWER_PX, LEGPX, LOWER, M, PILE, SCISSORS_REST, UPPER, type View, clamp, easeInOut, lerp, makeCanvas, rng, smooth } from './geom'
+import { BOWL, DESIGN_H, DESIGN_W, FLOWER_PX, LEGPX, LOWER, M, PILE, SCISSORS_REST, UPPER, type View, clamp, easeInOut, lerp, makeCanvas, rng, smooth, softShadow } from './geom'
 import { LEG, type Pt, type Whole, arc, circle, grandmaCuts } from './model'
 import { BACK, PAD, Paper, type Scrap, bakeFibre } from './paper'
 import { type Mat, bakeFlower, bakeShadow, copiesAfter, drawCopy, mul, partial, D, V } from './unfold'
 import { bakeNewspaper, drawBowl, drawScissors, type ScissorsPose } from './table'
 import { type Flake, type Tapes, bakeWindow, drawSnow, makeSnow } from './window'
-import { runLoop, setupCanvas } from './engine/juice'
-import { live } from './share'
+import { haptic, runLoop, setupCanvas } from './engine/juice'
+import { landing, live, offer, peakEvery, sharePeak, stats } from './share'
+import { act, track } from './analytics'
+import { sound } from './sound'
+
+const store = {
+  get(k: string) {
+    try {
+      return Number(localStorage.getItem(k)) || 0
+    } catch {
+      return 0
+    }
+  },
+  set(k: string, v: number) {
+    try {
+      localStorage.setItem(k, String(v))
+    } catch {
+      /* private mode */
+    }
+  },
+}
+
+/** Douglas-Peucker: the polyline kept within `tol` px of the original */
+function simplify(p: Pt[], tol: number): Pt[] {
+  if (p.length < 3) return p.slice()
+  const keep = new Uint8Array(p.length)
+  keep[0] = keep[p.length - 1] = 1
+  const st: [number, number][] = [[0, p.length - 1]]
+  while (st.length) {
+    const [a, b] = st.pop()!
+    const [ax, ay] = p[a]
+    const dx = p[b][0] - ax
+    const dy = p[b][1] - ay
+    const L = Math.hypot(dx, dy) || 1
+    let best = -1
+    let bd = tol
+    for (let i = a + 1; i < b; i++) {
+      const d = Math.abs((p[i][0] - ax) * dy - (p[i][1] - ay) * dx) / L
+      if (d > bd) {
+        bd = d
+        best = i
+      }
+    }
+    if (best >= 0) {
+      keep[best] = 1
+      st.push([a, best], [best, b])
+    }
+  }
+  return p.filter((_, i) => keep[i])
+}
+
+/** A friend's cut for replay: both ends pushed 6 px on along their last segment, and an end that stopped within
+ *  5 px of a fold or the open edge carried across it (a rounded point must not stop just short of the edge). */
+function extendCut(c: Pt[]): Pt[][] {
+  if (c.length < 2) return [c]
+  const edges: [(q: Pt) => number, Pt][] = [
+    [(q) => q[0], [-1, 0]],
+    [(q) => q[1], [0, -1]],
+    [(q) => (LEG - q[0] - q[1]) / Math.SQRT2, [Math.SQRT1_2, Math.SQRT1_2]],
+  ]
+  const carries: Pt[][] = []
+  const end = (q: Pt, prev: Pt): Pt => {
+    const dx = q[0] - prev[0]
+    const dy = q[1] - prev[1]
+    const L = Math.hypot(dx, dy) || 1
+    // straight across to the edge, its own short cut
+    for (const [dist, n] of edges) {
+      const d = dist(q)
+      if (d < 5) carries.push([q, [q[0] + n[0] * (d + 6), q[1] + n[1] * (d + 6)]])
+    }
+    return [q[0] + (dx / L) * 6, q[1] + (dy / L) * 6]
+  }
+  const head = end(c[0], c[1])
+  const tail = end(c[c.length - 1], c[c.length - 2])
+  return [[head, ...c, tail], ...carries]
+}
+
+/** A stroke as the gift link keeps it: the parts over the paper (with 3 px to spare, so an end that crossed an edge
+ *  still lies past it), each simplified to 14 points or fewer. */
+function linkCuts(stroke: Pt[]): Pt[][] {
+  const inside = (q: Pt) => q[0] > -3 && q[1] > -3 && q[0] + q[1] < LEG + 4
+  const runs: Pt[][] = []
+  let run: Pt[] = []
+  const take = (q: Pt) => {
+    if (inside(q)) run.push(q)
+    else if (run.length) {
+      runs.push(run)
+      run = []
+    }
+  }
+  for (let i = 0; i < stroke.length; i++) {
+    if (i) {
+      // walk the step in 2 px so a fast stroke's ends land near the edge it crossed
+      const [ax, ay] = stroke[i - 1]
+      const [bx, by] = stroke[i]
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 2)
+      for (let k = 1; k < n; k++) take([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n])
+    }
+    take(stroke[i])
+  }
+  if (run.length) runs.push(run)
+  return runs
+    .filter((r) => r.length >= 2)
+    .map((r) => {
+      let tol = 3
+      let s = simplify(r, tol)
+      while (s.length > 14) s = simplify(r, (tol *= 1.4))
+      return s
+    })
+}
 
 const Q = new URLSearchParams(location.search)
 const SHOT = Q.get('shot')
@@ -97,7 +205,7 @@ interface Flutter {
   ph: number
 }
 
-export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Tapes): GameApi {
+export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Tapes, friendTape: string): GameApi {
   const view: View = { s: 1, ox: 0, oy: 0, w: 0, h: 0, dpr: 1, desktop: false }
   const dprCap = (DEV || SHOT) && Q.get('dpr') ? Number(Q.get('dpr')) : 2
   let R = 2
@@ -131,6 +239,27 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
   let lastLabel = 0
   let removedAny = false
   let touched = false
+  // feel, lines, numbers
+  /** unfolds this visit (flowers and sheets that came apart) */
+  let made = 0
+  let best = store.get('snip.holes')
+  let bestBefore = best
+  let sentSession = 0
+  const said = new Set<string>()
+  /** this sheet's strokes: the path (wedge px, simplified) and the cells it took, for the gift link */
+  let strokes: { p: Pt[]; n: number }[] = []
+  /** when this sheet's first cut went in */
+  let sheetAt = 0
+  let lastInput = performance.now()
+  let snickAt = 0
+  let snickCut = 0
+  /** how far the unfold's sounds have got: flips 0–3, then 4 (pasted or apart) */
+  let cue = 0
+  /** the flower on the glass is more hole than paper: it trembles */
+  let lace = false
+  /** a friend's flower (?x=) in the upper pane in place of Grandma's */
+  let friend: Paper | null = null
+  let giftUsed = false
   // the window
   let upperF: HTMLCanvasElement | null = null
   let lowerF: HTMLCanvasElement | null = null
@@ -155,8 +284,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       R = Math.min(dprCap, view.s * view.dpr)
       table = bakeTable()
       win = null
-      pile = makeCanvas(view.w * view.dpr, view.h * view.dpr)
-      for (const p of piled) drawPiled(p)
+      redrawPile()
       flapLayer = makeCanvas(view.w * view.dpr, view.h * view.dpr)
     },
     dprCap,
@@ -177,6 +305,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
   // ---------- coordinates ----------
   const toDesign = (cx: number, cy: number) => ({ x: (cx - view.ox) / view.s, y: (cy - view.oy) / view.s })
   const toWedge = (x: number, y: number): Pt => [x - M.x, y - M.y]
+  const screenOf = (x: number, y: number): readonly [number, number] => [view.ox + x * view.s, view.oy + y * view.s]
 
   // ---------- cutting ----------
   function cutAt(x: number, y: number) {
@@ -210,6 +339,11 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     drawPiled(p)
   }
 
+  function redrawPile() {
+    pile = makeCanvas(view.w * view.dpr, view.h * view.dpr)
+    for (const p of piled) drawPiled(p)
+  }
+
   function drawPiled(p: { s: Scrap; x: number; y: number; rot: number; k: number }) {
     if (!pile) return
     const g = pile.getContext('2d')!
@@ -219,8 +353,8 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
 
   /** a scrap drawn with its centre at (x, y), turned and scaled, `lift` px off the table */
   function scrapAt(g: CanvasRenderingContext2D, s: Scrap, x: number, y: number, rot: number, k: number, lift: number) {
-    const w = s.c.width / R
-    const h = s.c.height / R
+    const w = s.c.width / s.r
+    const h = s.c.height / s.r
     const ox = s.cx - s.x
     const oy = s.cy - s.y
     g.save()
@@ -228,11 +362,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     g.rotate(rot)
     g.scale(k, k)
     // its shadow: the scrap's own shape, dark and soft
-    g.save()
-    g.globalAlpha = 0.3
-    g.filter = 'brightness(0) blur(1.5px)'
-    g.drawImage(s.c, -ox + 2 + lift * 0.6, -oy + 2.5 + lift, w, h)
-    g.restore()
+    softShadow(g, s.c, -ox + 2 + lift * 0.6, -oy + 2.5 + lift, w, h, 0.3, 1.5)
     g.drawImage(s.c, -ox, -oy, w, h)
     g.restore()
   }
@@ -244,7 +374,28 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       touched = true
       hooks.onFirst?.()
     }
+    sound.unlock()
+    lastInput = performance.now()
     if (mode !== 'cut') return
+    const p = toDesign(e.clientX, e.clientY)
+    if (piled.length && Math.hypot(p.x - PILE.x, (p.y - PILE.y) * 1.4) < 52) {
+      // the scrap pile rustles and one piece slides; the second tap can show the bubble (snip -> boom)
+      const s = piled[piled.length - 1]
+      s.x += (Math.random() - 0.3) * 10
+      s.y += 3 + Math.random() * 4
+      s.rot += (Math.random() - 0.5) * 0.5
+      redrawPile()
+      sound.rustle()
+      haptic(5)
+      offer('snip', 'scraps', () => screenOf(PILE.x + 10, PILE.y - 20), 0)
+      return
+    }
+    if (Math.hypot(p.x - BOWL.x, p.y - BOWL.y) < BOWL.r + 6) {
+      // the brush rocks in the paste
+      sound.brush()
+      haptic(4)
+      return
+    }
     canvas.setPointerCapture?.(e.pointerId)
     down = true
     hop = true
@@ -257,6 +408,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
   }
   function onMove(e: PointerEvent) {
     if (!down || mode !== 'cut') return
+    lastInput = performance.now()
     setTarget(e)
   }
   function onUp() {
@@ -269,6 +421,8 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       hop = false
       stroke = []
       cutAt(sc.x, sc.y)
+      sound.snick(strokeCut > 0)
+      if (strokeCut > 0) haptic(3)
     }
     endStroke(performance.now())
     target = null
@@ -280,12 +434,16 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     if (strokeCut > 0) {
       cuts++
       removedAny = true
+      if (!sheetAt) sheetAt = now
+      for (const p of linkCuts(stroke)) strokes.push({ p, n: strokeCut })
+      if (!SHOT) act('snip')
       holes = paper.sheet.counts().holes
       hooks.onCount(cuts, holes, flowers, mode)
       hooks.onPill('unfold')
     }
     stroke = []
     strokeCut = 0
+    snickCut = 0
     if (!SHOT) window.setTimeout(prebake, 250)
   }
 
@@ -307,14 +465,86 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     state = paper.sheet.state()
     mode = 'unfold'
     modeAt = performance.now()
+    cue = 0
+    made++
     hooks.onPill('none')
     prepWindow()
     if (state === 'whole') newF = baked?.v === paper.version ? baked.f : bakeFlower(paper, 330 * view.s, view.dpr)
     else flutters = makeFlutters(state)
     baked = null
+    if (!SHOT) act('unfold')
+  }
+
+  /** the sheet is open: one line, each at most once a visit (the friend's flower first, then what this sheet did) */
+  function openLine() {
+    const gone = paper.sheet.gone()
+    const key =
+      giftUsed && !said.has('gift')
+        ? 'gift'
+        : state === 'whole' && flowers === 4 && !said.has('full')
+          ? 'full'
+          : state !== 'whole' && !said.has('apart')
+          ? 'apart'
+          : state === 'whole' && gone < 3 && holes === 0 && !said.has('plain')
+            ? 'plain'
+            : state === 'whole' && gone > 55 && !said.has('lace')
+              ? 'lace'
+              : !said.has('first')
+                ? 'first'
+                : ''
+    if (key) {
+      said.add(key)
+      hooks.onLine?.(`snip_${key}`, {}, key === 'gift' ? 5200 : 3600)
+    }
+  }
+
+  /** the unfold is over: the numbers kept on the device, and GA */
+  function flowerDone(now: number) {
+    if (SHOT) return
+    const gone = Math.round(paper.sheet.gone())
+    if (state === 'whole') {
+      act('paste')
+      store.set('snip.n', store.get('snip.n') + 1)
+      if (holes > best) {
+        best = holes
+        store.set('snip.holes', best)
+      }
+    }
+    track('flower_done', { n: flowers, cuts, holes, gone, state, s: Math.round((now - (sheetAt || now)) / 1000) })
+  }
+
+  /** the peak's card: the window (a whole flower 300 ms after the paste; four or eight mid-flutter) */
+  function sheetPeak() {
+    if (SHOT) return
+    const st = state === 'whole' ? 1 : state === 'four' ? 4 : 8
+    const data: Record<string, number> = { n: flowers, c: cuts, h: holes, g: Math.round(paper.sheet.gone()), st }
+    if (giftUsed) data.fr = 1
+    // the six cuts that took the most paper, for the ?x= link (numbers only go in the card data)
+    const top = strokes
+      .slice()
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 6)
+      .map((s) => s.p.map(([x, y]): [number, number] => [x, y]))
+    void import('./cards').then((m) => (stats.last = m.snipCode(top)), () => {})
+    live.data = () => data
+    const snap = snapshot()
+    live.snap = () => snap
+    const peak = { snap, data }
+    const firstWhole = st === 1 && holes >= 4 && !said.has('peak_whole')
+    const firstApart = st !== 1 && !said.has('peak_apart')
+    const newBest = st === 1 && holes >= 16 && holes > bestBefore
+    if (firstWhole) said.add('peak_whole')
+    if (firstApart) said.add('peak_apart')
+    if (st === 1) bestBefore = Math.max(bestBefore, holes)
+    if (firstWhole || firstApart || newBest) sharePeak('snip', peak)
+    else peakEvery('snip', made, peak)
   }
 
   function prepWindow() {
+    if (friend) {
+      upperF ??= bakeFlower(friend, FLOWER_PX * view.s, view.dpr)
+      return
+    }
     if (!grandma) {
       grandma = new Paper(R, fibre!)
       for (const c of grandmaCuts()) {
@@ -323,6 +553,32 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       }
     }
     upperF ??= bakeFlower(grandma, FLOWER_PX * view.s, view.dpr)
+  }
+
+  /** A recipient of a ?x= link: the friend's cuts replayed through the same cutting code into the upper pane (its
+   *  tape the friend's). A replay that keeps under 10% of the paper is ignored, and Grandma's stays. */
+  function loadGift(): Promise<void> {
+    if (!landing.recipient || !Q.has('x')) return Promise.resolve()
+    return import('./cards').then(
+      (m) => {
+        const cuts = m.snipGift()
+        if (!cuts || mode !== 'cut') return
+        const p = new Paper(R, fibre!)
+        for (const c of cuts)
+          for (const e of extendCut(c)) {
+            p.cutPoly(e)
+            p.settle()
+          }
+        if (100 - p.sheet.gone() < 10) return
+        friend = p
+        giftUsed = true
+        upperF = null
+        tapes.upper = friendTape
+        tapes.upperTop = true
+        win = null
+      },
+      () => {},
+    )
   }
 
   function makeFlutters(st: Whole): Flutter[] {
@@ -377,6 +633,10 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     holes = 0
     removedAny = false
     flutters = []
+    strokes = []
+    sheetAt = 0
+    cue = 0
+    lastInput = performance.now()
     mode = 'cut'
     modeAt = performance.now()
     sc.x = SCISSORS_REST.x
@@ -424,11 +684,11 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     let k = 0
     while (k < 2 && t >= flipAt(k + 1)) k++
     const p = clamp((t - flipAt(k)) / FLIP, 0, 1)
-    const e = REDUCED ? (p < 0.5 ? 0 : 1) : easeInOut(p)
+    const e = easeInOut(p)
     const f = 1 - 2 * e
     const done = p >= 1
     const base = copiesAfter(done ? k + 1 : k)
-    const flap = done ? [] : base.map((c) => mul(partial(k, f), c))
+    const flap = done || REDUCED ? [] : base.map((c) => mul(partial(k, f), c))
     ensureShadow()
     designT()
     g.translate(cam.x, cam.y)
@@ -440,6 +700,17 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       g.translate(dx, dy)
       drawCopy(g, shadow.c, m, shadow.pad)
       g.restore()
+    }
+    if (REDUCED && !done) {
+      // reduced motion: no flip, the opened sheet fades in over the folded one
+      const next = copiesAfter(k + 1)
+      for (const m of base) shadowCopy(m, 3 / cam.s, 3 / cam.s, 0.35 * (1 - p))
+      for (const m of next) shadowCopy(m, 3 / cam.s, 3 / cam.s, 0.35 * p)
+      for (const m of base) drawCopy(g, paper.c, m)
+      g.globalAlpha = e
+      for (const m of next) drawCopy(g, paper.c, m)
+      g.globalAlpha = 1
+      return
     }
     for (const m of base) shadowCopy(m, 3 / cam.s, 3 / cam.s, 0.35)
     for (const m of base) drawCopy(g, paper.c, m)
@@ -522,7 +793,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     }
   }
 
-  function drawWindowFlowers(now: number, alpha: number, t: number) {
+  function drawWindowFlowers(now: number, alpha: number) {
     designT()
     g.globalAlpha = alpha
     drawSnow(g, snow, frozen ? 0 : 1 / 60, now, 1)
@@ -539,7 +810,19 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
         g.restore()
       } else oldLower = null
     }
-    if (lowerF && !(mode === 'unfold' && t < UNFOLD_END + PASTE + PAT)) g.drawImage(lowerF, LOWER_C.x - size / 2, LOWER_C.y - size / 2, size, size)
+    // the last flower stays up through the unfold; it peels off as the new one comes to the glass (step)
+    if (lowerF) {
+      // more hole than paper: every few seconds a draught makes it tremble on the glass
+      const q = (now % 3800) / 3800
+      const w = lace && !REDUCED && !frozen && q < 0.16 ? Math.sin(q * 90) * (1 - q / 0.16) * 0.012 : 0
+      if (w) {
+        g.save()
+        g.translate(LOWER_C.x, LOWER_C.y - size / 2)
+        g.rotate(w)
+        g.drawImage(lowerF, -size / 2, 0, size, size)
+        g.restore()
+      } else g.drawImage(lowerF, LOWER_C.x - size / 2, LOWER_C.y - size / 2, size, size)
+    }
     g.globalAlpha = 1
   }
 
@@ -559,7 +842,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       g.globalAlpha = winA
       g.drawImage(windowBg(), 0, 0)
       g.globalAlpha = 1
-      drawWindowFlowers(now, winA, t)
+      drawWindowFlowers(now, winA)
     }
     if (mode === 'cut') {
       if (!down) ensureShadow()
@@ -591,11 +874,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     const y = lerp(CAM[3].y, LOWER_C.y, e)
     designT()
     // the lifted flower's shadow on the glass, gone as it is pressed flat
-    g.save()
-    g.globalAlpha = 0.25 * (1 - e)
-    g.filter = 'brightness(0) blur(3px)'
-    g.drawImage(newF, x - size / 2 + 8 * (1 - e), y - size / 2 + 10 * (1 - e), size, size)
-    g.restore()
+    if (e < 1) softShadow(g, newF, x - size / 2 + 8 * (1 - e), y - size / 2 + 10 * (1 - e), size, size, 0.25 * (1 - e), 3)
     g.drawImage(newF, x - size / 2, y - size / 2, size, size)
   }
 
@@ -622,9 +901,17 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
           sc.x = nx
           sc.y = ny
           if (!hop) {
+            const was = Math.floor(travel / SNICK_PX)
             travel += m
             sc.open = 0.5 - 0.5 * Math.cos((travel / SNICK_PX) * Math.PI * 2)
             cutAt(sc.x, sc.y)
+            // the blades close: a snick, with the crunch of eight layers if they took paper since the last one
+            if (Math.floor(travel / SNICK_PX) > was && now - snickAt > 40) {
+              snickAt = now
+              sound.snick(strokeCut > snickCut)
+              if (strokeCut > snickCut) haptic(3)
+              snickCut = strokeCut
+            }
           }
         }
         if (hop && d < 1) {
@@ -642,19 +929,54 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     if (mode === 'unfold' && freezeT < 0) {
       const t = now - modeAt
       const end = state === 'whole' ? UNFOLD_END + PASTE + PAT : UNFOLD_END + FLUTTER
+      // the three flips, then the sheet coming apart (at the last flip's end)
+      while (cue < 3 && t >= flipAt(cue)) {
+        sound.flip(cue++)
+        haptic(8)
+      }
+      if (cue === 3 && t >= UNFOLD_END) {
+        cue = 4
+        if (state !== 'whole') sound.apart()
+        openLine()
+      }
+      if (cue === 4 && state === 'whole' && t >= UNFOLD_END + PASTE) {
+        cue = 5
+        sound.pasted()
+        haptic(14)
+      }
+      if (state === 'whole' && t >= UNFOLD_END && lowerF) {
+        oldLower = { f: lowerF, at: now }
+        lowerF = null
+      }
+      // the four or eight pieces mid-flutter: their peak
+      if (state !== 'whole' && cue === 4 && t >= UNFOLD_END + 300) {
+        cue = 6
+        sheetPeak()
+      }
       if (t >= end) {
         mode = 'window'
         modeAt = now
         if (state === 'whole') {
           flowers++
-          if (lowerF) oldLower = { f: lowerF, at: now }
           // the flower baked for the paste (330 px) is the one that stays: drawn at 220, no second bake
           lowerF = newF
           newF = null
+          lace = paper.sheet.gone() > 55
         }
         hooks.onCount(cuts, holes, flowers, 'window')
         hooks.onPill('again')
+        flowerDone(now)
       }
+    }
+    // a whole flower: its peak 300 ms after the paste, the window with both panes
+    if (mode === 'window' && cue === 5 && now - modeAt >= 300) {
+      cue = 6
+      sheetPeak()
+    }
+    // gag 6: three scraps or more on the pile, then nobody cuts for 6 s
+    if (mode === 'cut' && !down && piled.length >= 3 && now - lastInput > 6000 && !said.has('sweep') && !SHOT) {
+      said.add('sweep')
+      hooks.onLine?.('snip_sweep', {}, 3400)
     }
     render(now)
   }
@@ -764,6 +1086,8 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       // flip 1 at 67%: the flap has passed upright and shows its paler back
       freezeT = flipAt(0) + FLIP * Number(Q.get('p') ?? 0.67)
     } else if (name === 'window' || name === 'granny') {
+      // with ?x=…&r=l1 the upper pane is the friend's (the replay of a gift link)
+      await loadGift()
       pasteNow(ROW9())
     } else if (name === 'card') {
       pasteNow(ROW9())
@@ -793,6 +1117,8 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       sheet: (which: 'mine' | 'grandma' = 'mine') => (which === 'grandma' ? grandma : paper)?.c.toDataURL(),
       unfold,
       again,
+      /** the gift link's cut code once a peak has written it */
+      last: () => stats.last,
     }
 
   if (SHOT) void runShot(SHOT)
@@ -805,9 +1131,20 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       const go = () => (down ? window.setTimeout(go, 300) : f())
       window.setTimeout(go, ms)
     }
+    void loadGift()
     idle(() => void windowBg(), 700)
     idle(prepWindow, 1400)
   }
+
+  // session_snip: on leaving, once per new count
+  const onVis = () => {
+    if (document.visibilityState !== 'hidden' || SHOT) return
+    if (made > 0 && made !== sentSession) {
+      sentSession = made
+      track('session_snip', { n: flowers, holes: best })
+    }
+  }
+  document.addEventListener('visibilitychange', onVis)
 
   return {
     unfold,
@@ -819,6 +1156,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
+      document.removeEventListener('visibilitychange', onVis)
     },
   }
 }

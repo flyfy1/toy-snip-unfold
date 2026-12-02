@@ -57,3 +57,69 @@ export function makeCanvas(w: number, h: number): HTMLCanvasElement {
 }
 
 export const ctx2d = (c: HTMLCanvasElement) => c.getContext('2d')!
+
+/** Canvas `filter` (blur, brightness) is missing in older Safari: there a setter is ignored, so check it sticks. */
+export const CAN_FILTER = (() => {
+  // ?nofilter: try the fallback in a browser that has filter
+  if (new URLSearchParams(location.search).has('nofilter')) return false
+  try {
+    const g = document.createElement('canvas').getContext('2d')!
+    g.filter = 'blur(2px)'
+    return g.filter === 'blur(2px)'
+  } catch {
+    return false
+  }
+})()
+
+/**
+ * A soft dark copy of `img` (its shape only) at x, y, w, h in the current transform: through `filter` where there
+ * is one, else through the canvas shadow (drawn far off, its shadow offset back), which every browser has.
+ */
+export function softShadow(g: CanvasRenderingContext2D, img: CanvasImageSource, x: number, y: number, w: number, h: number, alpha: number, blur: number) {
+  g.save()
+  if (CAN_FILTER) {
+    g.globalAlpha *= alpha
+    g.filter = `brightness(0) blur(${blur}px)`
+    g.drawImage(img, x, y, w, h)
+  } else {
+    const t = g.getTransform()
+    const off = 4000
+    g.shadowColor = `rgba(30,16,8,${alpha * g.globalAlpha})`
+    // filter lengths are device px here, as shadowBlur's are (it is twice the sigma)
+    g.shadowBlur = blur * 2
+    g.shadowOffsetX = off * t.a
+    g.shadowOffsetY = off * t.b
+    g.drawImage(img, x - off, y, w, h)
+  }
+  g.restore()
+}
+
+/**
+ * Paint `draw` blurred by `px` device px: through `filter` where there is one, else drawn small on a scratch canvas
+ * and stretched back (a soft resample, close enough for out-of-focus backgrounds). The current clip still applies.
+ */
+export function blurred(g: CanvasRenderingContext2D, px: number, draw: (g: CanvasRenderingContext2D) => void) {
+  if (CAN_FILTER) {
+    g.save()
+    g.filter = `blur(${px}px)`
+    draw(g)
+    g.restore()
+    return
+  }
+  const k = Math.max(1, px / 2)
+  const W = g.canvas.width
+  const H = g.canvas.height
+  const s = makeCanvas(W / k, H / k)
+  const sg = ctx2d(s)
+  const t = g.getTransform()
+  sg.setTransform(t.a / k, t.b / k, t.c / k, t.d / k, t.e / k, t.f / k)
+  sg.globalAlpha = g.globalAlpha
+  draw(sg)
+  g.save()
+  g.setTransform(1, 0, 0, 1, 0, 0)
+  g.globalAlpha = 1
+  g.imageSmoothingEnabled = true
+  g.imageSmoothingQuality = 'high'
+  g.drawImage(s, 0, 0, W, H)
+  g.restore()
+}

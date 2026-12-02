@@ -1,7 +1,7 @@
 // Snip and Unfold: the window, where the flowers go. Daylight; an old wooden casement painted green with the
 // paint chipped at the corners; two panes of frosted glass with ice ferns growing in from the corners and a
 // blurred snowy yard beyond. Baked once per resize (and when a tape label changes); snow and flowers on top.
-import { DESIGN_H, LOWER, PANE_X0, PANE_X1, UPPER, type View, makeCanvas, rng } from './geom'
+import { DESIGN_H, LOWER, PANE_X0, PANE_X1, UPPER, type View, blurred, makeCanvas, rng } from './geom'
 
 const GREEN = '#3F6B57'
 const FRAME = { x0: 20, x1: 370, y0: 110, y1: 662 }
@@ -10,6 +10,8 @@ const MULL = { y0: UPPER.y1, y1: LOWER.y0 }
 export interface Tapes {
   upper: string
   lower: string
+  /** the upper tape at the top of its pane (a friend's flower may be square to the edges and cover it low) */
+  upperTop?: boolean
 }
 
 export const HAND = '"Kaiti SC","STKaiti","KaiTi","Xingkai SC","Baoli SC","LXGW WenKai",cursive'
@@ -83,12 +85,10 @@ export function bakeWindow(v: View, tapes: Tapes): HTMLCanvasElement {
   g.fillRect(X0, Y0, X1 - X0, Y1 - Y0)
 
   // the casement's shadow on the wall (the glass is drawn over it)
-  g.save()
-  g.fillStyle = 'rgba(60,50,40,0.18)'
-  g.filter = `blur(${5 * v.s * v.dpr}px)`
-  g.fillRect(FRAME.x0 + 3, FRAME.y0 + 5, FRAME.x1 - FRAME.x0, FRAME.y1 - FRAME.y0)
-  g.filter = 'none'
-  g.restore()
+  blurred(g, 5 * v.s * v.dpr, (h) => {
+    h.fillStyle = 'rgba(60,50,40,0.18)'
+    h.fillRect(FRAME.x0 + 3, FRAME.y0 + 5, FRAME.x1 - FRAME.x0, FRAME.y1 - FRAME.y0)
+  })
 
   // ---- the glass: yard beyond, frost, ferns ----
   for (const p of panes) {
@@ -105,16 +105,16 @@ export function bakeWindow(v: View, tapes: Tapes): HTMLCanvasElement {
     sky.addColorStop(1, '#F6F8FA')
     g.fillStyle = sky
     g.fillRect(PANE_X0, p.y0, w, h)
-    g.filter = `blur(${14 * v.s * v.dpr}px)`
-    g.fillStyle = 'rgba(122,140,160,0.2)'
-    g.beginPath()
-    g.ellipse(110, 300, 70, 120, 0.1, 0, Math.PI * 2)
-    g.fill()
-    g.fillStyle = 'rgba(140,152,170,0.16)'
-    g.fillRect(170, 455, 220, 80)
-    g.fillStyle = 'rgba(255,255,255,0.8)'
-    g.fillRect(PANE_X0 - 20, 520, w + 40, 160)
-    g.filter = 'none'
+    blurred(g, 14 * v.s * v.dpr, (h) => {
+      h.fillStyle = 'rgba(122,140,160,0.2)'
+      h.beginPath()
+      h.ellipse(110, 300, 70, 120, 0.1, 0, Math.PI * 2)
+      h.fill()
+      h.fillStyle = 'rgba(140,152,170,0.16)'
+      h.fillRect(170, 455, 220, 80)
+      h.fillStyle = 'rgba(255,255,255,0.8)'
+      h.fillRect(PANE_X0 - 20, 520, w + 40, 160)
+    })
     // the frost over it: white-blue, thicker toward the edges
     g.fillStyle = 'rgba(238,243,246,0.55)'
     g.fillRect(PANE_X0, p.y0, w, h)
@@ -233,8 +233,9 @@ export function bakeWindow(v: View, tapes: Tapes): HTMLCanvasElement {
   g.fillRect(FRAME.x0 - 14, FRAME.y1, FRAME.x1 - FRAME.x0 + 28, 1.5)
 
   // ---- the tape labels ----
-  // Grandma's tape low on her pane, yours high on yours: both labels sit by the join, where the card looks
-  tape(g, r, PANE_X0 - 12, UPPER.y1 - 30, -0.05, tapes.upper)
+  // Grandma's tape low on her pane, yours high on yours: both labels sit by the join, where the card looks.
+  // A friend's flower can reach the pane's corners, so its tape goes on the frame above, like yours on the mullion.
+  tape(g, r, PANE_X0 - 12, tapes.upperTop ? UPPER.y0 - 10 : UPPER.y1 - 30, -0.05, tapes.upper)
   tape(g, r, PANE_X0 - 12, LOWER.y0 - 10, 0.035, tapes.lower)
 
   // daylight grain

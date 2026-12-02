@@ -82,6 +82,8 @@ export interface Scrap {
   cx: number
   cy: number
   cells: number
+  /** its canvas's px per wedge px (the paper's R when it fell; the view may have been resized since) */
+  r: number
 }
 
 export class Paper {
@@ -381,6 +383,6 @@ export class Paper {
       sx += 1 + (k % G) * CELL
       sy += 1 + Math.floor(k / G) * CELL
     }
-    return { c, x: X0 / R - PAD, y: Y0 / R - PAD, cx: sx / p.cells.length, cy: sy / p.cells.length, cells: p.cells.length }
+    return { c, x: X0 / R - PAD, y: Y0 / R - PAD, cx: sx / p.cells.length, cy: sy / p.cells.length, cells: p.cells.length, r: R }
   }
 }

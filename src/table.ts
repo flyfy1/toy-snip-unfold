@@ -1,7 +1,7 @@
 // Snip and Unfold: the table. An old newspaper spread out (the mid-value ground that makes the red read), the
 // enamel bowl of flour paste with its brush, and the black-handled tailor's scissors. Baked once per resize,
 // except the scissors, which are drawn each frame (a few paths).
-import { BOWL, DESIGN_H, DESIGN_W, type View, makeCanvas, rng } from './geom'
+import { BOWL, DESIGN_H, DESIGN_W, type View, blurred, makeCanvas, rng } from './geom'
 
 const CH = '的一是了我不人在他有这个上们来到时大地为子中你说生国年着就那和要她出也得里后自以会家可下而过天去能对小多然于心学么之都好看起发当没成只如事把还用第样道想作种开美总从无情己面最女但现前些所同日手又行意动方期它头经长儿回位分爱老因很给名法间斯知世什两次使身者被高已亲其进此话常与活正感见明问力理尔点文几定本公特做外孩相西果走将月十实向声车全信重三机工物气每并别真打太新比才便夫再书部水像眼等体却加电主界门利海受听表德少克代员许稜先口由死安写性马光白或住难望教命花结乐色更拉东神记处让母父应直字场平报友关放至张认接告入笑内英军候民岁往何度山觉路带万男边风解叫任金快原吃妈变通师立象数四失满战远格士音轻目条呢春节雪年货窗花福红纸剪刀'
 
@@ -36,34 +36,33 @@ export function bakeNewspaper(v: View): HTMLCanvasElement {
   const pageW = 360
   const page0 = Math.floor((X0 - 15) / pageW) * pageW + 15
   for (let px = page0; px < X1; px += pageW) {
-    // the headline block on this page, blurred (the type is too big to read at this distance... and it's upside down)
+    // the headline block on this page, softened (big type, read the right way round from above)
     const hy = 46 + ((Math.abs(Math.round(px / pageW)) * 137) % 300)
-    g.save()
-    g.filter = 'blur(1.6px)'
-    g.fillStyle = 'rgba(40,36,32,0.32)'
-    g.font = `900 34px "PingFang SC","Noto Sans SC","Heiti SC",sans-serif`
-    g.save()
-    g.translate(px + 300, hy + 40)
-    g.rotate(Math.PI)
-    g.fillText(['瑞雪兆丰年', '年货市场人头攒动', '返乡车票今起开售'][Math.abs(Math.round(px / pageW)) % 3], 0, 0)
-    g.restore()
-    g.restore()
-    g.filter = 'none'
+    const head = ['瑞雪兆丰年', '年货市场人头攒动', '返乡车票今起开售'][Math.abs(Math.round(px / pageW)) % 3]
+    blurred(g, 1.6, (h) => {
+      h.fillStyle = 'rgba(40,36,32,0.24)'
+      h.font = `900 34px "PingFang SC","Noto Sans SC","Heiti SC",sans-serif`
+      h.textBaseline = 'alphabetic'
+      h.fillText(head, px + 20, hy + 36)
+    })
     // a photo block, a soft grey picture gone flat in the print
     const phy = hy + 70
     g.save()
     g.beginPath()
     g.rect(px + 196, phy, 140, 96)
     g.clip()
-    g.fillStyle = 'rgba(90,86,80,0.14)'
+    g.fillStyle = 'rgba(90,86,80,0.10)'
     g.fillRect(px + 196, phy, 140, 96)
-    g.filter = 'blur(6px)'
-    for (let k = 0; k < 14; k++) {
-      g.fillStyle = `rgba(60,56,52,${0.05 + r() * 0.08})`
-      g.beginPath()
-      g.ellipse(px + 196 + r() * 140, phy + 40 + r() * 56, 10 + r() * 26, 8 + r() * 20, 0, 0, Math.PI * 2)
-      g.fill()
-    }
+    const blobs: number[][] = []
+    for (let k = 0; k < 14; k++) blobs.push([0.04 + r() * 0.06, px + 196 + r() * 140, phy + 40 + r() * 56, 10 + r() * 26, 8 + r() * 20])
+    blurred(g, 6, (h) => {
+      for (const [a, x, y, rx, ry] of blobs) {
+        h.fillStyle = `rgba(60,56,52,${a})`
+        h.beginPath()
+        h.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)
+        h.fill()
+      }
+    })
     g.restore()
     // columns of text: each character a tiny glyph, grey
     g.font = `4.6px "PingFang SC","Noto Sans SC","Heiti SC",sans-serif`
@@ -79,16 +78,12 @@ export function bakeNewspaper(v: View): HTMLCanvasElement {
         const n = r() < 0.12 ? 3 + Math.floor(r() * 6) : 9
         let s = ''
         for (let k = 0; k < n; k++) s += CH[Math.floor(r() * CH.length)]
-        g.fillStyle = `rgba(50,46,42,${0.24 + r() * 0.08})`
-        g.save()
-        g.translate(cx + 52, y + 5)
-        g.rotate(Math.PI)
-        g.fillText(s, 0, 0)
-        g.restore()
+        g.fillStyle = `rgba(50,46,42,${0.18 + r() * 0.06})`
+        g.fillText(s, cx, y)
       }
       // column rule
       if (ci) {
-        g.fillStyle = 'rgba(60,56,52,0.18)'
+        g.fillStyle = 'rgba(60,56,52,0.135)'
         g.fillRect(cx - 4, Y0, 0.5, Y1 - Y0)
       }
     }

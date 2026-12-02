@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Hint } from './components/Hint'
 import { applyMeta, t, tx } from './i18n'
-import { live } from './share'
+import { live, trackLanding } from './share'
+import { startAnalytics, track } from './analytics'
+import { MoreMenu } from './components/MoreMenu'
 import { type GameApi, type Mode, startGame } from './game'
 
 const Q = new URLSearchParams(location.search)
@@ -28,6 +30,10 @@ export default function App() {
 
   useEffect(() => {
     applyMeta('snip')
+    if (!SHOT) {
+      startAnalytics('snip')
+      trackLanding()
+    }
     const g = startGame(
       ref.current!,
       {
@@ -44,7 +50,10 @@ export default function App() {
           }
           document.body.dataset.ready = '1'
         },
-        onFirst: () => setTouched(true),
+        onFirst() {
+          setTouched(true)
+          track('play_start')
+        },
         onLine(key, vars, ms) {
           if (!key) return setLine(null)
           setLine({ text: tx(key, vars), id: performance.now(), ms })
@@ -53,6 +62,7 @@ export default function App() {
         },
       },
       { upper: t('snip_tape_grandma'), lower: t('snip_tape_yours') },
+      t('snip_tape_friend'),
     )
     game.current = g
     return () => g.dispose()
@@ -63,6 +73,13 @@ export default function App() {
   return (
     <>
       <canvas ref={ref} />
+      {OG && (
+        <div className="pointer-events-none fixed inset-y-0 left-0 flex w-[42%] flex-col justify-center gap-3 pl-[5%] text-[#3A1410]">
+          <div className="text-[68px] font-extrabold leading-none tracking-tight">{t('name_snip')}</div>
+          <div className="max-w-[17ch] text-[26px] leading-snug text-[#3A1410]/80">{t('hint_snip')}</div>
+          <div className="mt-2 font-mono text-[18px] text-[#C8161D]">snip.integ.life</div>
+        </div>
+      )}
       {card && <img src={card} alt="" className="fixed inset-0 z-30 m-auto max-h-full max-w-full bg-[#E6E0D2] object-contain" />}
       {!OG && !card && (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-10 flex justify-center select-none">
@@ -75,13 +92,14 @@ export default function App() {
         </div>
       )}
       {pill !== 'none' && !OG && SHOT !== 'card' && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-7 z-10 flex justify-center select-none">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[84px] z-10 flex justify-center select-none">
           <button type="button" className={ACTION} onClick={() => (pill === 'unfold' ? game.current?.unfold() : game.current?.again())}>
             {t(pill === 'unfold' ? 'snip_unfold' : 'snip_again')}
           </button>
         </div>
       )}
       {!SHOT && <Hint text={t('hint_snip')} hidden={touched} light />}
+      {!(SHOT && (Q.has('bare') || OG || SHOT === 'card')) && <MoreMenu current="snip" />}
     </>
   )
 }
