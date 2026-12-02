@@ -1,0 +1,40 @@
+{
+  "name": "Snip and Unfold · integ.life",
+  "short_name": "Snip and Unfold",
+  "description": "A square of thin red paper, folded three times into a triangle of eight layers, on an old newspaper, with a pair of black tailor's scissors. Cut pieces out, press Unfold, and the sheet opens three times: every cut is there eight times over. The flower goes on the frosted window, in the pane under the one Grandma cut. A tiny calming toy for Chinese New Year, no sign-up.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#C8161D",
+  "theme_color": "#C8161D",
+  "categories": [
+    "games",
+    "entertainment",
+    "lifestyle"
+  ],
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
