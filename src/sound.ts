@@ -9,6 +9,10 @@ export const sound = {
   unlock() {
     audio.unlock()
   },
+  /** create the audio context while idle, so the first touch does not pay for it */
+  prewarm() {
+    audio.prewarm()
+  },
   /** the blades closing: a bright tick and a ring; through eight layers, a thick band-passed crunch under it.
    *  Over the bare table the crunch is missing and it is half as loud. */
   snick(onPaper: boolean) {

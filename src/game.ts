@@ -1096,6 +1096,17 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       const data = { n: flowers, c: cuts, h: holes, g: Math.round(paper.sheet.gone()), st: 1 }
       live.snap = () => snap
       live.data = () => data
+    } else if (name === 'og') {
+      // the 1200 x 630 share picture: the casement filling the height on the right, the name on the left (App)
+      if (view.w > view.h) {
+        view.desktop = false
+        view.s = view.h / 590
+        view.ox = view.w * 0.71 - 195 * view.s
+        view.oy = view.h / 2 - 387 * view.s
+        table = bakeTable()
+        win = null
+      }
+      pasteNow(ROW9())
     } else if (name === 'heavy') {
       pasteNow(ROW11())
     } else if (name === 'eight') {
@@ -1132,6 +1143,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       window.setTimeout(go, ms)
     }
     void loadGift()
+    idle(() => sound.prewarm(), 400)
     idle(() => void windowBg(), 700)
     idle(prepWindow, 1400)
   }

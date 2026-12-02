@@ -76,7 +76,7 @@ export default function App() {
       {OG && (
         <div className="pointer-events-none fixed inset-y-0 left-0 flex w-[42%] flex-col justify-center gap-3 pl-[5%] text-[#3A1410]">
           <div className="text-[68px] font-extrabold leading-none tracking-tight">{t('name_snip')}</div>
-          <div className="max-w-[17ch] text-[26px] leading-snug text-[#3A1410]/80">{t('hint_snip')}</div>
+          <div className="max-w-[17ch] text-[26px] leading-snug text-[#3A1410]/80">{t('snip_first')}</div>
           <div className="mt-2 font-mono text-[18px] text-[#C8161D]">snip.integ.life</div>
         </div>
       )}

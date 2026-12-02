@@ -62,6 +62,8 @@ export const ctx2d = (c: HTMLCanvasElement) => c.getContext('2d')!
 export const CAN_FILTER = (() => {
   // ?nofilter: try the fallback in a browser that has filter
   if (new URLSearchParams(location.search).has('nofilter')) return false
+  // where it is missing, a set just makes a plain property that reads back the same: look for the accessor first
+  if (typeof CanvasRenderingContext2D === 'undefined' || !('filter' in CanvasRenderingContext2D.prototype)) return false
   try {
     const g = document.createElement('canvas').getContext('2d')!
     g.filter = 'blur(2px)'
