@@ -286,6 +286,14 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     }
     stroke = []
     strokeCut = 0
+    if (!SHOT) window.setTimeout(prebake, 250)
+  }
+
+  /** the flower for the paste, baked in the pause after a stroke, so pressing Unfold does not stall on it */
+  let baked: { v: number; f: HTMLCanvasElement } | null = null
+  function prebake() {
+    if (down || mode !== 'cut' || baked?.v === paper.version || paper.sheet.state() !== 'whole') return
+    baked = { v: paper.version, f: bakeFlower(paper, 330 * view.s, view.dpr) }
   }
 
   // ---------- the unfold ----------
@@ -301,8 +309,9 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
     modeAt = performance.now()
     hooks.onPill('none')
     prepWindow()
-    if (state === 'whole') newF = bakeFlower(paper, 330 * view.s, view.dpr)
+    if (state === 'whole') newF = baked?.v === paper.version ? baked.f : bakeFlower(paper, 330 * view.s, view.dpr)
     else flutters = makeFlutters(state)
+    baked = null
   }
 
   function prepWindow() {
@@ -769,7 +778,7 @@ export function startGame(canvas: HTMLCanvasElement, hooks: GameHooks, tapes: Ta
       for (const c of ROW14()) scriptCut(c)
       landAll()
       unfold()
-      freezeT = UNFOLD_END + Number(Q.get('ms') ?? 420)
+      freezeT = UNFOLD_END + Number(Q.get('ms') ?? 300)
     }
     render(performance.now())
     requestAnimationFrame(() => requestAnimationFrame(() => hooks.onReady()))

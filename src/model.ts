@@ -290,8 +290,17 @@ export function grandmaCuts(): Pt[][] {
       const a = a0 + k * 0.058
       cuts.push([polar(228, a - 0.015), polar(247, a), polar(228, a + 0.015), polar(228, a - 0.015)])
     }
-  // 3. under it a crescent arching over toward the centre, horns in
-  for (const a0 of [0, Q8]) cuts.push(crescent(196, a0, 0.15, 12))
+  // 3. under it a willow leaf (柳叶纹) along the fold, pointing out (a crescent there read as a grin under teeth)
+  for (const a0 of [0, Q8]) {
+    const p: Pt[] = []
+    const w = (u: number) => 0.06 * Math.sin(u * Math.PI) ** 0.9
+    // half a leaf, on the paper's side of its fold (the mirror makes the other half)
+    const side = a0 === 0 ? 1 : -1
+    for (let k = 0; k <= 16; k++) p.push(polar(176 + 40 * (k / 16), a0 + side * w(k / 16)))
+    p.push(polar(176, a0))
+    p.push(p[0])
+    cuts.push(p)
+  }
   // 4. a ring of crescents round the centre: big ones between the petals, horns out; small ones on the folds, horns in
   cuts.push(crescent(148, Q8 / 2, 0.16, 15))
   for (const a0 of [0, Q8]) cuts.push(crescent(160, a0, 0.09, -11))
