@@ -18,12 +18,26 @@ type Line = { text: string; id: number; ms: number }
 const PILL = 'inline-flex min-h-[40px] items-center rounded-full border border-[#3A1410]/12 bg-[#FFFDF6]/85 px-[14px] text-[15px] font-medium leading-none text-[#3A1410]/90 shadow-[inset_0_1px_0_rgba(255,255,255,.7),0_4px_14px_rgba(58,20,16,.16)] backdrop-blur-md'
 const ACTION = 'pointer-events-auto inline-flex min-h-[48px] items-center rounded-full bg-[#C8161D] px-7 text-[17px] font-semibold tracking-wide text-[#FFF6E6] shadow-[inset_0_1px_0_rgba(255,255,255,.25),0_6px_18px_rgba(120,10,14,.35)] active:scale-95 transition-transform'
 
+/** Where the hint goes: its default place (80 px from the bottom, centred) runs into the saucer of paste. It goes
+ *  level with the saucer and to the left of it (`right` narrows the strip it is centred in), so a three-line hint
+ *  reaches neither the saucer nor the scissors above it. */
+const hintTopFor = (): { top: number; right: number } =>
+  window.innerWidth < 600
+    ? { top: Math.round(window.innerHeight * 0.79), right: 140 }
+    : { top: Math.round(window.innerHeight * 0.78), right: 300 }
+
 export default function App() {
   const ref = useRef<HTMLCanvasElement>(null)
   const game = useRef<GameApi | null>(null)
   const [cnt, setCnt] = useState<{ c: number; h: number; n: number; mode: Mode }>({ c: 0, h: 0, n: 0, mode: 'cut' })
   const [pill, setPill] = useState<'none' | 'unfold' | 'again'>('none')
   const [touched, setTouched] = useState(false)
+  const [hintTop, setHintTop] = useState(hintTopFor)
+  useEffect(() => {
+    const on = () => setHintTop(hintTopFor())
+    window.addEventListener('resize', on)
+    return () => window.removeEventListener('resize', on)
+  }, [])
   const [line, setLine] = useState<Line | null>(null)
   const [card, setCard] = useState<string | null>(null)
   const timer = useRef<number | undefined>(undefined)
@@ -98,7 +112,7 @@ export default function App() {
           </button>
         </div>
       )}
-      {!SHOT && <Hint text={t('hint_snip')} hidden={touched} light />}
+      {!SHOT && <Hint text={t('hint_snip')} hidden={touched} light {...hintTop} />}
       {!(SHOT && (Q.has('bare') || OG || SHOT === 'card')) && <MoreMenu current="snip" />}
     </>
   )
